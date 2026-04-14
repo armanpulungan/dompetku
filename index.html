@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DompetKu Cloud - Pencatatan Keuangan</title>
+    
+    <!-- Library pendukung agar React bisa jalan langsung di browser -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Library Ikon & Grafik -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-chartjs-2@5.2.0/dist/react-chartjs-2.min.js"></script>
+
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+
+    <style>
+        body { background-color: #f8fafc; margin: 0; font-family: sans-serif; }
+        .chart-container { position: relative; height: 300px; width: 100%; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        // Firebase Setup (Jangan lupa ganti dengan config Anda jika ingin menggunakan database sendiri)
+        // Jika Anda menjalankan ini langsung dari file, pastikan API Key tersedia.
+        const firebaseConfig = {
+            apiKey: "", // Kosongkan, sistem akan otomatis mengisi saat runtime di preview
+            authDomain: "your-app.firebaseapp.com",
+            projectId: "your-app",
+            storageBucket: "your-app.appspot.com",
+            messagingSenderId: "12345",
+            appId: "1:12345:web:abcde"
+        };
+
+        // Inisialisasi Firebase
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [transactions, setTransactions] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [formData, setFormData] = useState({
+                description: '',
+                amount: '',
+                type: 'expense',
+                category: 'Makanan',
+                date: new Date().toISOString().split('T')[0]
+            });
+
+            // Login otomatis (Anonim)
+            useEffect(() => {
+                auth.signInAnonymously().catch(console.error);
+                return auth.onAuthStateChanged(u => {
+                    setUser(u);
+                    if (!u) setLoading(false);
+                });
+            }, []);
+
+            // Ambil data dari Cloud
+            useEffect(() => {
+                if (!user) return;
+                const unsubscribe = db.collection('transactions')
+                    .where('userId', '==', user.uid)
+                    .onSnapshot(snapshot => {
+                        const docs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                        setTransactions(docs.sort((a, b) => new Date(b.date) - new Date(a.date)));
+                        setLoading(false);
+                    });
+                return unsubscribe;
+            }, [user]);
+
+            const stats = useMemo(() => {
+                const income = transactions.filter(t => t.type === 'income').reduce((s, t) => s + Number(t.amount), 0);
+                const expense = transactions.filter(t => t.type === 'expense').reduce((s, t) => s + Number(t.amount), 0);
+                return { income, expense, balance: income - expense };
+            }, [transactions]);
+
+            const handleAdd = async (e) => {
+                e.preventDefault();
+                await db.collection('transactions').add({
+                    ...formData,
+                    userId: user.uid,
+                    amount: Number(formData.amount),
+                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
+                });
+                setFormData({ ...formData, description: '', amount: '' });
+            };
+
+            const formatIDR = (n) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR' }).format(n);
+
+            if (loading) return <div className="flex h-screen items-center justify-center text-slate-500">Memuat Data Cloud...</div>;
+
+            return (
+                <div className="max-w-4xl mx-auto p-4 md:p-8">
+                    <header className="mb-8">
+                        <h1 className="text-3xl font-bold text-slate-800">DompetKu Cloud</h1>
+                        <p className="text-slate-500">Data tersimpan aman di Cloud</p>
+                    </header>
+
+                    {/* Ringkasan */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8 text-white">
+                        <div className="bg-blue-600 p-6 rounded-2xl shadow-lg">
+                            <p className="text-blue-100 text-sm">Saldo Anda</p>
+                            <h2 className="text-2xl font-bold">{formatIDR(stats.balance)}</h2>
+                        </div>
+                        <div className="bg-emerald-600 p-6 rounded-2xl shadow-lg">
+                            <p className="text-emerald-100 text-sm">Pemasukan</p>
+                            <h2 className="text-2xl font-bold">+{formatIDR(stats.income)}</h2>
+                        </div>
+                        <div className="bg-rose-600 p-6 rounded-2xl shadow-lg">
+                            <p className="text-rose-100 text-sm">Pengeluaran</p>
+                            <h2 className="text-2xl font-bold">-{formatIDR(stats.expense)}</h2>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        {/* Form Input */}
+                        <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                            <h3 className="text-lg font-bold mb-4">Catat Baru</h3>
+                            <form onSubmit={handleAdd} className="space-y-4">
+                                <input type="text" placeholder="Deskripsi" className="w-full p-2 border rounded" value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} required />
+                                <input type="number" placeholder="Jumlah (Rp)" className="w-full p-2 border rounded" value={formData.amount} onChange={e => setFormData({...formData, amount: e.target.value})} required />
+                                <div className="flex gap-2">
+                                    <button type="button" onClick={() => setFormData({...formData, type:'income'})} className={`flex-1 p-2 rounded font-bold ${formData.type==='income'?'bg-emerald-500 text-white':'bg-slate-100'}`}>Masuk</button>
+                                    <button type="button" onClick={() => setFormData({...formData, type:'expense'})} className={`flex-1 p-2 rounded font-bold ${formData.type==='expense'?'bg-rose-500 text-white':'bg-slate-100'}`}>Keluar</button>
+                                </div>
+                                <button type="submit" className="w-full p-3 bg-slate-800 text-white rounded-lg font-bold">Simpan ke Cloud</button>
+                            </form>
+                        </section>
+
+                        {/* Riwayat */}
+                        <section className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                            <h3 className="text-lg font-bold mb-4">Riwayat Terakhir</h3>
+                            <div className="space-y-3">
+                                {transactions.map(t => (
+                                    <div key={t.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
+                                        <div>
+                                            <p className="font-semibold text-slate-800">{t.description}</p>
+                                            <p className="text-xs text-slate-400">{t.date}</p>
+                                        </div>
+                                        <p className={`font-bold ${t.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                            {t.type === 'income' ? '+' : '-'} {formatIDR(t.amount)}
+                                        </p>
+                                    </div>
+                                ))}
+                            </div>
+                        </section>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
